@@ -80,7 +80,7 @@ export default function Dashboard() {
       emergencies.reload();
       stats.reload();
     } catch (e) {
-      setMsg(e.message);
+      setErr(e.message);
     }
   }
 

@@ -66,8 +66,8 @@ export default function MapView({
         dashArray: r.dashed ? '3 9' : null,
       }).addTo(g);
 
-      // Start & Finish Pin Markers if single route with known endpoints
-      if (r.coords.length >= 2) {
+      // Start & Finish Pin Markers if single route with known endpoints (skip dashed GPS trail)
+      if (!r.dashed && r.coords.length >= 2) {
         const start = r.coords[0];
         const end = r.coords[r.coords.length - 1];
         L.circleMarker(start, {
