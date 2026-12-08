@@ -31,8 +31,11 @@ self.addEventListener('fetch', (e) => {
       caches.open(TILES).then(async (c) => {
         const hit = await c.match(req);
         if (hit) return hit;
-        try { const res = await fetch(req); c.put(req, res.clone()); trimTiles(); return res; }
-        catch { return new Response('', { status: 504 }); }
+        try {
+          const res = await fetch(req);
+          if (res.ok) { await c.put(req, res.clone()); trimTiles(); }
+          return res;
+        } catch { return new Response('', { status: 504 }); }
       })
     );
     return;
@@ -40,13 +43,17 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== location.origin || url.pathname.startsWith('/api') || url.pathname.startsWith('/socket.io')) return;
 
   if (req.mode === 'navigate') {                                   // pages: network-first, fall back to shell
-    e.respondWith(fetch(req).catch(() => caches.match('/index.html')));
+    e.respondWith(
+      fetch(req).catch(async () => (await caches.match('/index.html')) || (await caches.match('/')) || new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain' } }))
+    );
     return;
   }
   e.respondWith(                                                   // static assets: cache-first, refresh in background
     caches.open(SHELL).then(async (c) => {
       const hit = await c.match(req);
-      const net = fetch(req).then((res) => { if (res.ok) c.put(req, res.clone()); return res; }).catch(() => hit);
+      const net = fetch(req)
+        .then((res) => { if (res.ok) c.put(req, res.clone()); return res; })
+        .catch(() => hit || new Response('', { status: 504 }));
       return hit || net;
     })
   );

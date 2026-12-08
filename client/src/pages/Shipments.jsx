@@ -24,6 +24,7 @@ export default function Shipments() {
   const [searchQuery, setSearchQuery] = useState('');
   const [form, setForm] = useState({ origin: 'GAU', destination: 'SLC', cargo: '', weightKg: '', notes: '' });
   const [preview, setPreview] = useState(null);
+  const [previewError, setPreviewError] = useState('');
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -37,24 +38,49 @@ export default function Shipments() {
   useEffect(() => {
     let current = true;
     setPreview(null);
-    if (form.origin === form.destination) { setPreview(null); return; }
+    setPreviewError('');
+    if (form.origin === form.destination) {
+      setPreviewError('Origin and destination must be different.');
+      return;
+    }
     post('/route/preview', { from: form.origin, to: form.destination })
-      .then(route => { if (current) setPreview(route); })
-      .catch(() => { if (current) setPreview(null); });
+      .then((route) => { if (current) { setPreview(route); setPreviewError(''); } })
+      .catch((e) => { if (current) { setPreview(null); setPreviewError(e.message || 'No safe route available.'); } });
     return () => { current = false; };
   }, [form.origin, form.destination]);
 
-  const selected = list.data?.find((s) => s._id === sel);
+  const name = (id) => graph.nodes[id]?.name || id;
+
+  const filteredShipments = (list.data || []).filter((s) => {
+    if (filterStatus !== 'all' && s.status !== filterStatus) return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      const match =
+        (s.ref && s.ref.toLowerCase().includes(q)) ||
+        (s.cargo && s.cargo.toLowerCase().includes(q)) ||
+        (s.driverName && s.driverName.toLowerCase().includes(q)) ||
+        (s.msmeName && s.msmeName.toLowerCase().includes(q)) ||
+        name(s.origin).toLowerCase().includes(q) ||
+        name(s.destination).toLowerCase().includes(q);
+      if (!match) return false;
+    }
+    return true;
+  });
+
+  const selected = filteredShipments.find((s) => s._id === sel);
 
   useEffect(() => {
     if (!selected) { setTrack([]); return; }
     get('/tracking/' + selected._id).then(setTrack).catch(() => setTrack([]));
-  }, [sel, selected?.lastLocation?.ts]); // eslint-disable-line
+  }, [sel, selected?._id, selected?.lastLocation?.ts]); // eslint-disable-line
 
   async function create(e) {
-    e.preventDefault(); if (busy) return; setBusy(true); setErr(''); setMsg('');
+    e.preventDefault(); if (busy) return;
+    const cargo = form.cargo.trim();
+    if (!cargo) { setErr('Describe the cargo'); return; }
+    setBusy(true); setErr(''); setMsg('');
     try {
-      const s = await post('/shipments', form);
+      const s = await post('/shipments', { ...form, cargo, notes: form.notes.trim() });
       setForm({ ...form, cargo: '', weightKg: '', notes: '' });
       await list.reload();
       setSel(s._id);
@@ -96,23 +122,7 @@ export default function Shipments() {
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   }
 
-  const name = (id) => graph.nodes[id]?.name || id;
-
-  const filteredShipments = (list.data || []).filter((s) => {
-    if (filterStatus !== 'all' && s.status !== filterStatus) return false;
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const match =
-        (s.ref && s.ref.toLowerCase().includes(q)) ||
-        (s.cargo && s.cargo.toLowerCase().includes(q)) ||
-        (s.driverName && s.driverName.toLowerCase().includes(q)) ||
-        (s.msmeName && s.msmeName.toLowerCase().includes(q)) ||
-        name(s.origin).toLowerCase().includes(q) ||
-        name(s.destination).toLowerCase().includes(q);
-      if (!match) return false;
-    }
-    return true;
-  });
+  const canBook = user.role !== 'driver';
 
   return (
     <>
@@ -125,11 +135,12 @@ export default function Shipments() {
 
       {msg && <div className="ok">{msg}</div>}
       {list.error && <div className="err" role="alert">{list.error} <button onClick={list.reload}>Retry</button></div>}
+      {user.role !== 'msme' && drivers.error && <div className="err" role="alert">Could not load driver list: {drivers.error}</div>}
       <p><small>Select a shipment row to view its route and timeline.</small></p>
       {err && <div className="err">{err}</div>}
 
       {/* Booking Form for MSME and Fleet */}
-      {user.role !== 'driver' && (
+      {canBook && (
         <form className="card" onSubmit={create}>
           <h2>📦 Book New Freight Consignment</h2>
           <button type="button" className="ghost small" onClick={() => setForm({ origin: 'GAU', destination: 'SLC', cargo: 'Assam Tea', weightKg: '200', notes: 'College presentation demo' })}>Use demo: Tea · Guwahati → Silchar · 200 kg</button>
@@ -169,6 +180,14 @@ export default function Shipments() {
                 placeholder="500"
               />
             </label>
+            <label>
+              Handling Notes
+              <input
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                placeholder="e.g. Keep dry, fragile consignment"
+              />
+            </label>
           </div>
 
           {preview && (
@@ -178,9 +197,12 @@ export default function Shipments() {
               {preview.hazardCount > 0 && <span style={{ color: 'var(--bad)', fontWeight: 700 }}> · passes near active terrain hazard!</span>}
             </div>
           )}
+          {!preview && previewError && (
+            <div className="err" style={{ marginTop: '0.75rem', marginBottom: 0 }}>{previewError}</div>
+          )}
 
           <div style={{ marginTop: '0.75rem' }}>
-            <button disabled={busy || !preview}>{busy ? 'Booking…' : 'Book Shipment'}</button> <small>{!preview ? 'A valid route is required to book.' : 'Next: a fleet operator assigns your driver.'}</small>
+            <button disabled={busy || !preview}>{busy ? 'Booking…' : 'Book Shipment'}</button> <small>{!preview ? (previewError ? 'Resolve route issue to book.' : 'Calculating route…') : 'Next: a fleet operator assigns your driver.'}</small>
           </div>
         </form>
       )}
@@ -275,7 +297,7 @@ export default function Shipments() {
                 </td>
                 <td onClick={(e) => e.stopPropagation()}>
                   {(s.status === 'pending' || s.status === 'assigned') && (
-                    <button className="small ghost" style={{ color: 'var(--bad)' }} onClick={() => cancelShipment(s._id)}>
+                    <button disabled={busy} className="small ghost" style={{ color: 'var(--bad)' }} onClick={() => cancelShipment(s._id)}>
                       Cancel
                     </button>
                   )}
@@ -303,22 +325,22 @@ export default function Shipments() {
               graph={graph}
               weather={weather.data}
               routes={[
-                { coords: selected.route.coords, origin: selected.origin, destination: selected.destination },
+                ...(selected.route?.coords?.length ? [{ coords: selected.route.coords, label: selected.ref, origin: selected.origin, destination: selected.destination }] : []),
                 ...(track.length > 1 ? [{ coords: track.map((p) => [p.lat, p.lng]), color: '#e36414', dashed: true }] : []),
               ]}
               hazardEdges={(hazards.data || []).filter((h) => !h.resolved)}
               vehicles={selected.lastLocation ? [{ lat: selected.lastLocation.lat, lng: selected.lastLocation.lng, label: `${selected.ref} (${selected.driverName || 'Truck'})` }] : []}
               height={320}
-              fitKey={selected._id + selected.route.path.join()}
+              fitKey={selected._id + (selected.route?.path || []).join()}
             />
 
             <div style={{ marginTop: '0.75rem', fontSize: '0.9rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
                 <div>
-                  <b>Corridor:</b> {selected.route.path.map(name).join(' → ')} ({selected.route.km} km)
+                  <b>Corridor:</b> {(selected.route?.path || []).map(name).join(' → ')} ({selected.route?.km ?? '—'} km)
                 </div>
                 <div>
-                  Estimated duration: <b>{fmtEta(selected.route.etaMinutes)}</b> · Route score: <span className={'pill ' + confClass(selected.route.confidence)}>{pct(selected.route.confidence)}</span>
+                  Estimated duration: <b>{fmtEta(selected.route?.etaMinutes)}</b> · Route score: <span className={'pill ' + confClass(selected.route?.confidence)}>{pct(selected.route?.confidence)}</span>
                 </div>
               </div>
 
@@ -326,10 +348,10 @@ export default function Shipments() {
               <div style={{ marginTop: '0.75rem', padding: '0.65rem 0.85rem', background: '#f8fafc', borderRadius: '8px', border: '1px solid var(--line)' }}>
                 <small style={{ fontWeight: 700, textTransform: 'uppercase', color: 'var(--txt-muted)' }}>Waypoints & Weather Conditions</small>
                 <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.35rem' }}>
-                  {selected.route.path.map((id, idx) => {
+                  {(selected.route?.path || []).map((id, idx) => {
                     const w = weather.data?.nodes?.[id];
                     return (
-                      <span key={id} style={{ fontSize: '0.8rem', background: '#fff', border: '1px solid var(--line)', padding: '0.2rem 0.5rem', borderRadius: '6px' }}>
+                      <span key={`${id}-${idx}`} style={{ fontSize: '0.8rem', background: '#fff', border: '1px solid var(--line)', padding: '0.2rem 0.5rem', borderRadius: '6px' }}>
                         {idx + 1}. {name(id)} {w ? `(${w.precipitation} mm/h rain)` : ''}
                       </span>
                     );
@@ -339,7 +361,7 @@ export default function Shipments() {
 
               {user.role !== 'msme' && selected.status !== 'delivered' && selected.status !== 'cancelled' && (
                 <div style={{ marginTop: '0.75rem' }}>
-                  <button className="ghost small" onClick={() => reroute(selected._id)}>
+                  <button disabled={busy} className="ghost small" onClick={() => reroute(selected._id)}>
                     ⚡ Recalculate Route
                   </button>
                 </div>

@@ -1,13 +1,32 @@
 // IndexedDB outbox: GPS points + queued actions are stored here while offline.
-const open = () => new Promise((res, rej) => {
-  const r = indexedDB.open('ner-sync:' + (JSON.parse(localStorage.getItem('user') || 'null')?.id || 'guest'), 1);
-  r.onupgradeneeded = () => {
-    r.result.createObjectStore('points', { keyPath: 'clientId' });
-    r.result.createObjectStore('actions', { keyPath: 'id', autoIncrement: true });
-  };
-  r.onsuccess = () => res(r.result);
-  r.onerror = () => rej(r.error);
-});
+let cachedKey = null;
+let cachedDb = null;
+
+const dbKey = () => 'ner-sync:' + (JSON.parse(localStorage.getItem('user') || 'null')?.id || 'guest');
+
+const open = () => {
+  const key = dbKey();
+  if (cachedDb && cachedKey === key) return cachedDb;
+  if (cachedDb && cachedKey !== key) {
+    cachedDb.then((db) => db.close()).catch(() => {});
+  }
+  cachedKey = key;
+  cachedDb = new Promise((res, rej) => {
+    const r = indexedDB.open(key, 1);
+    r.onupgradeneeded = () => {
+      r.result.createObjectStore('points', { keyPath: 'clientId' });
+      r.result.createObjectStore('actions', { keyPath: 'id', autoIncrement: true });
+    };
+    r.onsuccess = () => {
+      const db = r.result;
+      db.onversionchange = () => { db.close(); if (cachedKey === key) cachedDb = null; };
+      db.onclose = () => { if (cachedKey === key) cachedDb = null; };
+      res(db);
+    };
+    r.onerror = () => { if (cachedKey === key) cachedDb = null; rej(r.error); };
+  });
+  return cachedDb;
+};
 
 const run = (store, mode, fn) => open().then((db) => new Promise((res, rej) => {
   const t = db.transaction(store, mode);

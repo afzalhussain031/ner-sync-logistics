@@ -31,14 +31,19 @@ export default function MapView({
     layer.current = L.layerGroup().addTo(map.current);
 
     const resize = setTimeout(() => { if (map.current === instance) instance.invalidateSize(); }, 200);
-    return () => { clearTimeout(resize); instance.stop(); instance.remove(); map.current = null; layer.current = null; };
+    const ro = typeof ResizeObserver !== 'undefined' && el.current ? new ResizeObserver(() => { if (map.current === instance) instance.invalidateSize(); }) : null;
+    if (ro && el.current) ro.observe(el.current);
+    return () => { clearTimeout(resize); ro?.disconnect(); instance.stop(); instance.remove(); map.current = null; layer.current = null; };
   }, []);
 
   useEffect(() => {
     if (!graph || !layer.current) return;
     const g = layer.current;
     g.clearLayers();
-    const hz = Object.fromEntries(hazardEdges.map((h) => [h.edgeId, h]));
+    const hz = {};
+    hazardEdges.forEach((h) => {
+      if (!hz[h.edgeId] || (h.severity || 0) > (hz[h.edgeId].severity || 0)) hz[h.edgeId] = h;
+    });
 
     // Road segments
     graph.edges.forEach((e) => {
@@ -66,17 +71,18 @@ export default function MapView({
         dashArray: r.dashed ? '3 9' : null,
       }).addTo(g);
 
-      // Start & Finish Pin Markers if single route with known endpoints
-      if (r.coords.length >= 2) {
+      // Start & Finish Pin Markers for planned routes (skip recorded GPS trails)
+      if (!r.dashed && r.coords.length >= 2) {
         const start = r.coords[0];
         const end = r.coords[r.coords.length - 1];
+        const label = r.label ? ` (${escapeHTML(r.label)})` : '';
         L.circleMarker(start, {
           radius: 8,
           color: '#ffffff',
           weight: 2.5,
           fillColor: '#059669',
           fillOpacity: 1,
-        }).bindTooltip('📍 Route Start').addTo(g);
+        }).bindTooltip(`📍 Route Start${label}`).addTo(g);
 
         L.circleMarker(end, {
           radius: 8,
@@ -84,7 +90,7 @@ export default function MapView({
           weight: 2.5,
           fillColor: '#7c3aed',
           fillOpacity: 1,
-        }).bindTooltip('🏁 Route Destination').addTo(g);
+        }).bindTooltip(`🏁 Route Destination${label}`).addTo(g);
       }
     });
 
@@ -125,7 +131,7 @@ export default function MapView({
 
     // Emergency SOS alerts
     emergencies.forEach((emg) => {
-      if (emg.lat && emg.lng) {
+      if (emg.lat != null && emg.lng != null) {
         L.marker([emg.lat, emg.lng], {
           icon: L.divIcon({
             className: 'sos-beacon-marker',
@@ -146,7 +152,12 @@ export default function MapView({
   useEffect(() => {
     const pts = routes.flatMap((r) => r.coords);
     if (pts.length > 1 && map.current) {
-      map.current.fitBounds(pts, { padding: [35, 35], animate: false });
+      const id = requestAnimationFrame(() => {
+        if (!map.current) return;
+        map.current.invalidateSize();
+        map.current.fitBounds(pts, { padding: [35, 35], animate: false });
+      });
+      return () => cancelAnimationFrame(id);
     }
   }, [fitKey]); // eslint-disable-line
 
