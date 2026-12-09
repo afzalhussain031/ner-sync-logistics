@@ -40,15 +40,21 @@ export default function Dashboard() {
     return { lat: p.lat, lng: p.lng, label: `${s.ref} · ${s.cargo}` };
   });
 
-  const routes = active.map((s, i) => ({
+  const routes = active.filter((s) => s.route?.coords?.length).map((s, i) => ({
     coords: s.route.coords,
+    label: s.ref,
     color: ['#0f766e', '#2563eb', '#7c3aed', '#059669', '#d97706'][i % 5],
   }));
 
   const a = stats.data;
 
   async function simulate(clear) {
-    setErr(''); setStormBusy(true);
+    setErr(''); setMsg('');
+    if (!clear && (storm.precipitation === '' || Number.isNaN(Number(storm.precipitation)))) {
+      setErr('Enter a rain intensity between 0 and 25 mm/h.');
+      return;
+    }
+    setStormBusy(true);
     try {
       const r = await post('/weather/simulate', {
         node: storm.node,
@@ -60,7 +66,7 @@ export default function Dashboard() {
   }
 
   async function refreshWeather() {
-    setRefreshingWeather(true);
+    setErr(''); setMsg(''); setRefreshingWeather(true);
     try {
       await post('/weather/refresh', {});
       await weather.reload();
@@ -74,6 +80,7 @@ export default function Dashboard() {
   }
 
   async function resolveEmergency(id) {
+    setErr(''); setMsg('');
     try {
       await post(`/emergency/${id}/resolve`, {});
       setMsg('Emergency alert acknowledged and marked resolved.');
@@ -106,22 +113,22 @@ export default function Dashboard() {
 
       {/* Emergency Distress Alert Banner */}
       {openEmergencies.length > 0 && (
-        <div className="sos-banner">
-          <div>
-            <div style={{ fontWeight: 800, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <span>🚨</span> ACTIVE EMERGENCY SOS ({openEmergencies.length})
-            </div>
-            {openEmergencies.map((emg) => (
-              <div key={emg._id} style={{ fontSize: '0.88rem', marginTop: '0.35rem' }}>
+        <div className="sos-banner" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+          <div style={{ fontWeight: 800, fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <span>🚨</span> ACTIVE EMERGENCY SOS ({openEmergencies.length})
+          </div>
+          {openEmergencies.map((emg) => (
+            <div key={emg._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', paddingTop: '0.35rem', borderTop: '1px solid rgba(185, 28, 28, 0.15)' }}>
+              <div style={{ fontSize: '0.88rem', flex: '1 1 260px' }}>
                 <b>{EMERGENCY_TYPES[emg.type] || emg.type}</b> — Reported by {emg.reportedBy} {emg.phone ? `(${emg.phone})` : ''} · {when(emg.createdAt)}
                 {emg.message && <div style={{ color: '#450a0a', fontStyle: 'italic', marginTop: '0.15rem' }}>"{emg.message}"</div>}
               </div>
-            ))}
-          </div>
-          {canControl && openEmergencies.map((emg) => (
-            <button key={emg._id} className="small green" onClick={() => resolveEmergency(emg._id)}>
-              ✔ Resolve Alert
-            </button>
+              {canControl && (
+                <button className="small green" onClick={() => resolveEmergency(emg._id)}>
+                  ✔ Resolve Alert
+                </button>
+              )}
+            </div>
           ))}
         </div>
       )}
@@ -166,7 +173,7 @@ export default function Dashboard() {
           vehicles={vehicles}
           emergencies={openEmergencies}
           height={430}
-          fitKey={active.map((s) => s.route.path.join()).join('|') + openEmergencies.length}
+          fitKey={active.map((s) => (s.route?.path || []).join()).join('|') + openEmergencies.length}
         />
       </div>
 
@@ -175,7 +182,7 @@ export default function Dashboard() {
         <div className="card">
           <h2>Active Shipments ({active.length})</h2>
           {active.length === 0 ? (
-            <p><small>No shipments currently moving. Book a shipment in My Shipments.</small></p>
+            <p><small>No shipments currently moving. Book a shipment in {user.role === 'msme' ? 'My Shipments' : 'Shipments'}.</small></p>
           ) : (
             <table>
               <thead>
@@ -194,15 +201,19 @@ export default function Dashboard() {
                       <small style={{ display: 'inline-block', marginTop: '0.25rem' }}>{s.cargo}</small>
                     </td>
                     <td>
-                      {s.route.path.map((p) => graph.nodes[p].name).join(' → ')}
+                      {(s.route?.path || []).map((p) => graph.nodes[p]?.name || p).join(' → ')}
                       <br />
                       <small><span className="pill blue">{STATUS[s.status]}</span> {s.driverName ? `· ${s.driverName}` : ''}</small>
                     </td>
-                    <td><b>{fmtEta(s.route.etaMinutes)}</b></td>
+                    <td>{s.route?.blocked ? <span className="pill bad">Blocked</span> : <b>{fmtEta(s.route?.etaMinutes)}</b>}</td>
                     <td>
-                      <span className={'pill ' + confClass(s.route.confidence)}>
-                        {pct(s.route.confidence)}
-                      </span>
+                      {s.route?.blocked ? (
+                        <span className="pill bad">Hold</span>
+                      ) : (
+                        <span className={'pill ' + confClass(s.route?.confidence)}>
+                          {pct(s.route?.confidence)}
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -276,7 +287,7 @@ export default function Dashboard() {
                         <div
                           style={{
                             width: `${Math.round(n.risk * 100)}%`,
-                            background: n.risk > 0.6 ? 'var(--bad)' : n.risk > 0.3 ? 'var(--warn)' : 'var(--good)',
+                            background: n.risk >= 0.6 ? 'var(--bad)' : n.risk >= 0.3 ? 'var(--warn)' : 'var(--good)',
                           }}
                         />
                       </div>

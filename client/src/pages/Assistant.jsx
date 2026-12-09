@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { post } from '../api.js';
+import { OfflineError, post } from '../api.js';
 import { useApp } from '../App.jsx';
 
 const ROLE_PROMPTS = {
@@ -56,7 +56,7 @@ export default function Assistant() {
     } catch (e) {
       setMsgs((m) => [...m, {
         who: 'ai',
-        text: e.message === 'You are offline'
+        text: e instanceof OfflineError
           ? 'The helper needs a connection to the local server. Reconnect to ask a question; cached routes and offline recording remain available.'
           : e.message
       }]);
