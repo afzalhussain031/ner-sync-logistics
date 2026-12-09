@@ -42,7 +42,10 @@ function Shell({ user, graph, onLogout }) {
         <div className="brand"><img src="/icon.svg" alt="" width="28" /> NER-Sync <span>Logistics</span></div>
         <nav>{NAV[user.role].map(([to, label]) => <NavLink key={to} to={to} end={to === '/'}>{label}</NavLink>)}</nav>
         <div className="right">
-          <span className={'pill ' + (offline ? 'bad' : 'good')}>{offline ? '● Offline' : '● Online'}</span>
+          <span className={'pill net-pill ' + (offline ? 'bad' : 'good')}>
+            <span className="status-dot" aria-hidden="true" />
+            {offline ? 'Offline' : 'Online'}
+          </span>
           {pending > 0 && <button className="pill warn" onClick={() => syncNow()} title="Send saved data now">{pending} waiting to sync</button>}
           <button className="ghost small" onClick={() => setDemoOpen(v => !v)} aria-expanded={demoOpen}>Demo controls</button>
           <span className="who">{user.name}<small>{user.role}</small></span>

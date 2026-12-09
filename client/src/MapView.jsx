@@ -2,6 +2,9 @@ import { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
+const NER_CENTER = [25.6, 91.8];
+const NER_DEFAULT_ZOOM = 6.5;
+const NER_BOUNDS = [[21.5, 86.0], [30.0, 97.5]];
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const riskColor = (r) => (r >= 0.6 ? '#dc2626' : r >= 0.3 ? '#d97706' : '#059669');
 
@@ -22,16 +25,30 @@ export default function MapView({
   const el = useRef(null), map = useRef(null), layer = useRef(null);
 
   useEffect(() => {
-    const instance = L.map(el.current, { zoomControl: true, zoomAnimation: false }).setView([26, 92.5], 6);
+    const instance = L.map(el.current, {
+      zoomControl: true,
+      zoomAnimation: true,
+      fadeAnimation: true,
+      markerZoomAnimation: true,
+      minZoom: 5,
+      maxZoom: 13,
+      zoomSnap: 0.25,
+      zoomDelta: 0.5,
+      wheelPxPerZoomLevel: 120,
+      wheelDebounceTime: 60,
+      maxBounds: NER_BOUNDS,
+      maxBoundsViscosity: 0.8,
+    }).setView(NER_CENTER, NER_DEFAULT_ZOOM);
     map.current = instance;
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      minZoom: 5,
       maxZoom: 14,
       attribution: '© OpenStreetMap contributors',
     }).addTo(map.current);
     layer.current = L.layerGroup().addTo(map.current);
 
-    const resize = setTimeout(() => { if (map.current === instance) instance.invalidateSize(); }, 200);
-    const ro = typeof ResizeObserver !== 'undefined' && el.current ? new ResizeObserver(() => { if (map.current === instance) instance.invalidateSize(); }) : null;
+    const resize = setTimeout(() => { if (map.current === instance) instance.invalidateSize({ pan: false }); }, 200);
+    const ro = typeof ResizeObserver !== 'undefined' && el.current ? new ResizeObserver(() => { if (map.current === instance) instance.invalidateSize({ pan: false }); }) : null;
     if (ro && el.current) ro.observe(el.current);
     return () => { clearTimeout(resize); ro?.disconnect(); instance.stop(); instance.remove(); map.current = null; layer.current = null; };
   }, []);
@@ -150,15 +167,17 @@ export default function MapView({
   }, [graph, weather, routes, hazardEdges, vehicles, emergencies]);
 
   useEffect(() => {
+    if (!map.current) return;
     const pts = routes.flatMap((r) => r.coords);
-    if (pts.length > 1 && map.current) {
-      const id = requestAnimationFrame(() => {
-        if (!map.current) return;
-        map.current.invalidateSize();
-        map.current.fitBounds(pts, { padding: [35, 35], animate: false });
-      });
-      return () => cancelAnimationFrame(id);
-    }
+    const id = requestAnimationFrame(() => {
+      if (!map.current) return;
+      if (pts.length > 1) {
+        map.current.fitBounds(pts, { padding: [40, 40], maxZoom: 10, animate: true, duration: 0.55 });
+      } else {
+        map.current.setView(NER_CENTER, NER_DEFAULT_ZOOM, { animate: true, duration: 0.55 });
+      }
+    });
+    return () => cancelAnimationFrame(id);
   }, [fitKey]); // eslint-disable-line
 
   return <><div ref={el} className="map" style={{ height }} /><div className="map-legend"><span>🟢 Start</span><span>🟣 Destination</span><span>━ Planned route</span><span>┄ Recorded journey</span><span>🚚 Truck</span><span>🔴 Reported hazard</span></div><small>Regional corridor overview · approximate connections, not turn-by-turn navigation.</small></>;
