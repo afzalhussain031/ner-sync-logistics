@@ -8,8 +8,14 @@ const cacheKey = path => 'cache:' + (savedUser()?.id || 'guest') + ':' + path;
 const listeners = new Set();
 export const onNet = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 const notify = () => listeners.forEach((f) => f());
-export function setForceOffline(v) { net.forceOffline = v; notify(); if (!v) syncNow(); }
+export function setForceOffline(v) {
+  net.forceOffline = v;
+  if (v) socket?.disconnect();
+  else { connectSocket(); syncNow(); }
+  notify();
+}
 export const isOffline = () => net.forceOffline || !navigator.onLine;
+export function clearSyncNotice() { syncState.message = ''; syncState.error = ''; notify(); }
 
 export const getToken = () => localStorage.getItem('token');
 export const saveSession = (token, user) => { localStorage.setItem('token', token); localStorage.setItem('user', JSON.stringify(user)); };
@@ -75,13 +81,34 @@ export function patchCachedShipment(id, patch) {
 
 // ---- burst synchronisation ----
 let syncing = false;
+let msgTimer = null;
+const isPermanentClientError = (e) => e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 408 && e.status !== 429;
+
+async function replayAction(a, skippedErrors) {
+  try {
+    await raw('POST', a.path, a.body);
+    await off.delAction(a.id);
+    return true;
+  } catch (e) {
+    if (isPermanentClientError(e)) {
+      await off.delAction(a.id);
+      skippedErrors.push(e.message);
+      return false;
+    }
+    throw e;
+  }
+}
+
 export async function syncNow() {
   if (syncing || !getToken() || isOffline()) return { ok: false };
   syncing = true; syncState.busy = true; syncState.error = ''; notify();
   let uploaded = 0, replayed = 0;
+  const skippedErrors = [];
   try {
     const actions = await off.allActions();
-    for (const a of actions.filter(a => a.path === '/emergency')) { await raw('POST', a.path, a.body); await off.delAction(a.id); replayed++; }
+    for (const a of actions.filter(a => a.path === '/emergency')) {
+      if (await replayAction(a, skippedErrors)) replayed++;
+    }
     const points = (await off.allPoints()).sort((a, b) => a.ts - b.ts);
     while (points.length) {
       const batch = points.splice(0, 200);
@@ -89,10 +116,19 @@ export async function syncNow() {
       await off.delPoints(batch.map((p) => p.clientId)); uploaded += batch.length;
     }
     for (const a of await off.allActions()) {
-      await raw('POST', a.path, a.body);
-      await off.delAction(a.id); replayed++;
+      if (await replayAction(a, skippedErrors)) replayed++;
     }
-    if (uploaded || replayed) { syncState.lastAt = Date.now(); syncState.message = `Sync complete — ${uploaded} GPS points and ${replayed} actions uploaded`; window.dispatchEvent(new Event('sync-complete')); }
+    if (uploaded || replayed) {
+      syncState.lastAt = Date.now();
+      syncState.message = `Sync complete — ${uploaded} GPS points and ${replayed} actions uploaded`;
+      clearTimeout(msgTimer);
+      msgTimer = setTimeout(() => { syncState.message = ''; notify(); }, 8000);
+      window.dispatchEvent(new Event('sync-complete'));
+    }
+    if (skippedErrors.length) {
+      syncState.error = `Skipped ${skippedErrors.length} outdated offline action(s): ${skippedErrors[0]}`;
+      window.dispatchEvent(new Event('sync-complete'));
+    }
     return { ok: true };
   } catch (e) { syncState.error = 'Sync paused: ' + e.message + '. Saved items remain on this device; retry when ready.'; return { ok: false }; }
   finally { syncing = false; syncState.busy = false; notify(); }
@@ -103,13 +139,18 @@ setInterval(() => { if (!isOffline()) syncNow(); }, 15000);
 
 // ---- live updates (WebSocket) ----
 let socket = null;
+function ensureSocket() {
+  if (!getToken()) return null;
+  if (!socket) socket = io({ auth: { token: getToken() }, autoConnect: !net.forceOffline });
+  return socket;
+}
 export function connectSocket() {
-  if (socket || !getToken()) return;
-  socket = io({ auth: { token: getToken() } });
+  const s = ensureSocket();
+  if (s && !net.forceOffline && s.disconnected) s.connect();
 }
 export function closeSocket() { socket?.close(); socket = null; }
 export function onLive(event, fn) {
-  connectSocket();
-  socket?.on(event, fn);
-  return () => socket?.off(event, fn);
+  const s = ensureSocket();
+  s?.on(event, fn);
+  return () => s?.off(event, fn);
 }

@@ -12,6 +12,7 @@ export default function Hazards() {
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [tab, setTab] = useState('active');
+  const [resolvingId, setResolvingId] = useState(null);
 
   useEffect(() => {
     const off = onLive('hazard', () => list.reload());
@@ -22,6 +23,8 @@ export default function Hazards() {
   const closed = (list.data || []).filter((h) => h.resolved);
 
   async function resolve(id) {
+    if (resolvingId) return;
+    setResolvingId(id);
     setErr(''); setMsg('');
     try {
       const r = await post(`/hazards/${id}/resolve`, {});
@@ -30,6 +33,7 @@ export default function Hazards() {
         : 'Hazard resolved. Road marked clear.');
       list.reload();
     } catch (e) { setErr(e.message); }
+    finally { setResolvingId(null); }
   }
 
   return (
@@ -102,8 +106,8 @@ export default function Hazards() {
                         </td>
                         {user.role !== 'msme' && (
                           <td>
-                            <button className="small green" onClick={() => resolve(h._id)}>
-                              Mark Clear
+                            <button className="small green" disabled={resolvingId === h._id} onClick={() => resolve(h._id)}>
+                              {resolvingId === h._id ? 'Clearing…' : 'Mark Clear'}
                             </button>
                           </td>
                         )}

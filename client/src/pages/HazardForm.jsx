@@ -4,13 +4,16 @@ import { postQueued } from '../api.js';
 export const HAZARD_TYPES = ['landslide', 'flooding', 'road damage', 'bridge closed', 'accident', 'snow / fog'];
 
 export default function HazardForm({ graph, onDone, onError }) {
-  const [f, setF] = useState({ edge: graph.edges[0].id, type: 'landslide', severity: 4, note: '' });
+  const [f, setF] = useState({ edge: graph.edges[0]?.id || '', type: 'landslide', severity: 4, note: '' });
   const [busy, setBusy] = useState(false);
   async function submit(e) {
-    e.preventDefault(); setBusy(true);
+    e.preventDefault();
+    if (busy || !f.edge) return;
+    setBusy(true);
+    onError('');
     const [from, to] = f.edge.split('-');
     try {
-      const r = await postQueued('/hazards', { from, to, type: f.type, severity: Number(f.severity), note: f.note });
+      const r = await postQueued('/hazards', { from, to, type: f.type, severity: Number(f.severity), note: f.note.trim() });
       setF({ ...f, note: '' });
       onDone(r.queued ? 'Hazard saved on device — it will be sent when you have signal.'
         : `Hazard reported.${r.rerouted?.length ? ` ${r.rerouted.length} shipment(s) were rerouted automatically.` : ''}`);
